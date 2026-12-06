@@ -167,6 +167,42 @@ def accept_axis():
     return accept
 
 
+def accept_direction():
+    """A box's ``accept``: a flat face (its normal) or a straight edge, for a direction."""
+    def accept(sel: Sel):
+        o = sel.obj
+        k = sel.kind()
+        if type_of(o).startswith("GWTF_") or k not in ("edge", "face") or not hasattr(o, "Shape"):
+            return None
+        obj, sub = resolve_pick(o, sel.sub)
+        if pick_direction(obj, sub) is None:
+            return "Pick a flat face or a straight edge: it sets the direction."
+        return (obj.Name, sub), ref_text(obj, sub)
+
+    return accept
+
+
+def pick_direction(obj, sub):
+    """The unit direction of a flat face (its outward normal) or straight edge, else None."""
+    try:
+        geo = obj.Shape.getElement(sub)
+    except Exception:  # noqa: BLE001
+        return None
+    if sub.startswith("Face"):
+        if "Plane" not in type(geo.Surface).__name__:
+            return None
+        u0, u1, v0, v1 = geo.ParameterRange
+        n = geo.normalAt((u0 + u1) / 2, (v0 + v1) / 2)
+    else:
+        if "Line" not in type(geo.Curve).__name__:
+            return None
+        n = geo.Vertexes[-1].Point - geo.Vertexes[0].Point
+    if n.Length == 0:
+        return None
+    n.normalize()
+    return n
+
+
 def accept_bodies(bodies):
     """A box's ``accept``: one of *bodies* (clicking anywhere on it)."""
     names = {b.Name for b in bodies}

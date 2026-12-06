@@ -80,6 +80,24 @@ DIRECTIONS = {"+X": (1, 0, 0), "-X": (-1, 0, 0), "+Y": (0, 1, 0), "-Y": (0, -1, 
               "-Z": (0, 0, -1)}
 
 
+def turned(base, aoa: float, yaw: float) -> tuple:
+    """*base* (a unit vector) turned by *yaw* degrees round the up direction (the one
+    across the flow nearest +Z) and then tilted up towards it by *aoa* degrees."""
+    import math
+
+    from ..geometry import external as X
+
+    d = FreeCAD.Vector(*base)
+    if not aoa and not yaw:
+        return tuple(base)
+    up = FreeCAD.Vector(*X.lift_direction(base))
+    side = up.cross(d)
+    a, b = math.radians(aoa), math.radians(yaw)
+    v = (d * math.cos(b) + side * math.sin(b)) * math.cos(a) + up * math.sin(a)
+    v.normalize()
+    return (v.x, v.y, v.z)
+
+
 def restoring(obj) -> bool:
     """True while *obj* is being loaded from a file."""
     try:
@@ -536,6 +554,10 @@ class Domain(Proxy):
         set_enum(obj, "Direction", list(DIRECTIONS) + ["Custom"], "+X")
         add_property(obj, "App::PropertyVector", "CustomDirection", "Free Stream",
                      "Flow direction when Direction is Custom", FreeCAD.Vector(1, 0, 0))
+        add_property(obj, "App::PropertyAngle", "AngleOfAttack", "Free Stream",
+                     "Tilts the flow up over the bodies (positive: the flow meets them from below)")
+        add_property(obj, "App::PropertyAngle", "Yaw", "Free Stream",
+                     "Turns the flow sideways round the up direction (side wind)")
         add_property(obj, "App::PropertyVector", "LiftDirection", "Free Stream",
                      "Direction lift is measured in. Zero: across the flow, as near to +Z as possible.",
                      FreeCAD.Vector(0, 0, 0))
@@ -580,20 +602,29 @@ class Domain(Proxy):
         if prop in ("AutoSize", "Direction"):
             self._sync_modes(obj)
         study = study_of(obj)
-        if study and prop in ("Speed", "Direction", "CustomDirection", "Min", "Max", "TurbulenceIntensity",
-                              "ReferenceArea", "LiftDirection") + S.DOMAIN_FACES \
+        if study and prop in ("Speed", "Direction", "CustomDirection", "AngleOfAttack", "Yaw", "Min", "Max",
+                              "TurbulenceIntensity", "ReferenceArea", "LiftDirection") + S.DOMAIN_FACES \
                 and getattr(study, "State", "") in ("Solved", "Meshed"):
             study.State = "Out of date"
 
     def faces(self, obj) -> dict:
         return {f: getattr(obj, f) for f in S.DOMAIN_FACES}
 
-    def direction(self, obj) -> tuple:
+    def base_direction(self, obj) -> tuple:
+        """The axis (or custom vector) the flow travels along, before angle of attack and yaw."""
         v = DIRECTIONS.get(obj.Direction) or tuple(obj.CustomDirection)
         n = sum(c * c for c in v) ** 0.5
         if n == 0:
             raise ValueError("The custom flow direction has zero length.")
         return tuple(c / n for c in v)
+
+    def direction(self, obj, aoa=None, yaw=None) -> tuple:
+        """The way the flow travels: the base direction turned by the yaw round the up
+        direction, then tilted up by the angle of attack (degrees; None: the object's)."""
+        aoa = float(obj.AngleOfAttack.getValueAs("deg")) if aoa is None and hasattr(obj, "AngleOfAttack") \
+            else (aoa or 0.0)
+        yaw = float(obj.Yaw.getValueAs("deg")) if yaw is None and hasattr(obj, "Yaw") else (yaw or 0.0)
+        return turned(self.base_direction(obj), aoa, yaw)
 
     def lift(self, obj) -> tuple:
         from ..geometry import external as X
@@ -671,10 +702,15 @@ class ViewDomain(ViewProxy):
         vobj.PointSize = 1.0
 
     def updateData(self, obj, prop):
-        if prop in ("Shape", "Direction", "CustomDirection", "Speed"):
+        if prop in ("Shape", "Direction", "CustomDirection", "Speed", "AngleOfAttack", "Yaw"):
             self._arrow(obj)
 
-    def _arrow(self, obj):
+    def preview(self, obj, direction):
+        """Point the arrow along *direction* (a unit vector) without changing the domain:
+        follows the wind controls while they are dragged."""
+        self._arrow(obj, direction)
+
+    def _arrow(self, obj, direction=None):
         """A big arrow in front of the bodies showing the free stream."""
         if not hasattr(self, "arrow"):
             return
@@ -687,7 +723,7 @@ class ViewDomain(ViewProxy):
         for sh in obj.Proxy.bodies(obj):
             bb.add(sh.BoundBox)
         try:
-            d = FreeCAD.Vector(*obj.Proxy.direction(obj))
+            d = FreeCAD.Vector(*(direction or obj.Proxy.direction(obj)))
         except ValueError:
             return
         size = max(bb.DiagonalLength, 1e-3) * 0.5

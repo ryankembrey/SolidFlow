@@ -1116,6 +1116,90 @@ class ValueSlider(QtWidgets.QWidget):
             self.settled.emit(v)
 
 
+class AngleControl(QtWidgets.QWidget):
+    """An angle in degrees set with a dial (round the clock, for a heading) or a slider,
+    and a number box beside it for an exact value.
+
+    ``moved`` follows the handle; ``settled`` comes once the angle has rested for *delay*
+    ms (and the handle is let go), for the slower work of applying it."""
+
+    moved = QtCore.Signal(float)
+    settled = QtCore.Signal(float)
+
+    def __init__(self, value, minimum, maximum, tooltip="", dial=False, delay=400):
+        super().__init__()
+        if dial:
+            self.handle = QtWidgets.QDial()
+            self.handle.setWrapping(True)
+            self.handle.setNotchesVisible(True)
+            self.handle.setNotchTarget(15.0)
+            self.handle.setFixedSize(64, 64)
+        else:
+            self.handle = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+            self.handle.setTickPosition(QtWidgets.QSlider.TicksBelow)
+            self.handle.setTickInterval(15)
+        self.dial = dial
+        self.lo, self.hi = minimum, maximum
+        self.handle.setRange(int(minimum), int(maximum))
+        self.handle.setPageStep(5)
+        self.box = dspin(value, minimum, maximum, 1, tooltip, 1, " °")
+        self.box.setMaximumWidth(90)
+        self.box.setWrapping(dial)
+        lay = QtWidgets.QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.handle, 1 if not dial else 0)
+        lay.addWidget(self.box, 0 if not dial else 1, QtCore.Qt.AlignVCenter)
+        self.timer = QtCore.QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(delay)
+        self.timer.timeout.connect(self._settle)
+        self._set_handle(value)
+        self.handle.valueChanged.connect(self._from_handle)
+        self.handle.sliderReleased.connect(self.timer.start)
+        self.box.valueChanged.connect(self._from_box)
+        self._last = round(float(value), 6)
+        for w in (self, self.handle):
+            w.setToolTip(tooltip)
+
+    def value(self) -> float:
+        return float(self.box.value())
+
+    def setValue(self, v: float):
+        """Set without emitting anything (the value already applies)."""
+        v = max(self.lo, min(self.hi, float(v)))
+        self.box.blockSignals(True)
+        self.box.setValue(v)
+        self.box.blockSignals(False)
+        self._set_handle(v)
+        self._last = round(v, 6)
+
+    def _set_handle(self, v):
+        self.handle.blockSignals(True)
+        self.handle.setValue(int(round(v)))
+        self.handle.blockSignals(False)
+
+    def _from_handle(self, i):
+        self.box.blockSignals(True)
+        self.box.setValue(float(i))
+        self.box.blockSignals(False)
+        self.moved.emit(float(i))
+        self.timer.start()
+
+    def _from_box(self, v):
+        self._set_handle(v)
+        self.moved.emit(float(v))
+        self.timer.start()
+
+    def _settle(self):
+        if self.handle.isSliderDown():
+            self.timer.start()
+            return
+        v = round(self.value(), 6)
+        if v != self._last:
+            self._last = v
+            self.settled.emit(v)
+
+
 def spin(value, minimum, maximum, tooltip="", step=1, special=None, suffix=""):
     """An integer spin box filling its cell."""
     b = QtWidgets.QSpinBox()

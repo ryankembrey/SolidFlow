@@ -82,6 +82,9 @@ def parameters(study) -> list[Parameter]:
     if study.Domain is not None:
         out.append(_quantity_param(f"obj:{study.Domain.Name}:Speed", "Free-stream speed", study.Domain, "Speed",
                                    "m/s"))
+        for prop, label in (("AngleOfAttack", "Angle of attack"), ("Yaw", "Yaw")):
+            if prop in study.Domain.PropertiesList:
+                out.append(_quantity_param(f"obj:{study.Domain.Name}:{prop}", label, study.Domain, prop, "deg"))
     out.append(_float_param(f"obj:{study.Mesh.Name}:Level", "Mesh level", study.Mesh, "Level", integer=True))
     doc = study.Document
     for o in doc.Objects:

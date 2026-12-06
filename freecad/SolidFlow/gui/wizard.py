@@ -79,7 +79,8 @@ class AnalysisPage(QtWidgets.QWizardPage):
     FLOW_TIPS = {"Turbulent": "Most pipes, ducts, valves and fans",
                  "Laminar": "Slow or very viscous flow (Reynolds number below about 2000)"}
     SPEED_TIP = "Speed of the oncoming flow"
-    DIR_TIP = "Direction the flow travels in. You can set any direction later."
+    DIR_TIP = ("Direction the flow travels in. Turn it later in Domain: any direction, a yaw dial and an "
+               "angle of attack.")
     HEAT_TIP = "Solve for temperature as well as the flow: heated or cooled walls, fluid flowing in warm or cold"
     CONDUCTION_TIP = ("Conjugate heat transfer: heat flows through the solid parts too (a heat sink, a housing). "
                       "Every body gets this material; change any of them later.")
