@@ -1,0 +1,151 @@
+# Solid Flow continuous integration.
+#
+#   every push and pull request: rules, geometry, the quick validation cases, and a run on
+#                                Windows (minutes)
+#   every night and on demand:   the full validation suite and the GUI scenarios (an hour or so)
+#
+# On Linux FreeCAD and OpenFOAM v2412 come from conda-forge (x86-64); on Windows FreeCAD
+# comes from conda-forge and OpenFOAM is OpenCFD's Windows build. The workbench is put on
+# FreeCAD's module path with -M, the way an Addon Manager install would find it.
+name: tests
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 15 * * *"         # nightly, 2:17 am in Sydney
+  workflow_dispatch:
+
+jobs:
+  quick:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: solidflow
+          create-args: >-
+            -c conda-forge freecad=1.1 openfoam=2412 python=3.12 numpy pillow ffmpeg
+          cache-environment: true
+      - name: Put the workbench on FreeCAD's module path
+        run: |
+          mkdir -p "$RUNNER_TEMP/mods"
+          ln -s "$GITHUB_WORKSPACE" "$RUNNER_TEMP/mods/SolidFlow"
+          echo "FC=freecadcmd -M $RUNNER_TEMP/mods" >> "$GITHUB_ENV"
+          echo "SOLIDFLOW_FOAM=$CONDA_PREFIX" >> "$GITHUB_ENV"
+          echo "GWTF_FOAM=$CONDA_PREFIX" >> "$GITHUB_ENV"
+      - name: Panel rules
+        run: python tests/test_panel_rules.py
+      - name: Geometry (openings, lids, fluid regions)
+        run: $FC tests/test_openings.py
+      - name: Laminar pipe against Hagen-Poiseuille
+        run: GWTF_ARGS="2 1" $FC tests/validate_pipe.py | tee log.txt && grep -q PASS log.txt
+      - name: Concentration conserved in a mixing tee
+        run: $FC tests/validate_scalar.py | tee log.txt && grep -q "SCALAR PASS" log.txt
+      - name: Transient start-up and pulsing flow
+        run: $FC tests/validate_transient.py | tee log.txt && grep -q "TRANSIENT PASS" log.txt
+      - name: Command-line runner
+        run: |
+          $FC tests/cli_example.py
+          $FC tools/solidflow_run.py --pass "$RUNNER_TEMP/tee.FCStd" json="$RUNNER_TEMP/out.json"
+          python -c "import json; r = json.load(open('$RUNNER_TEMP/out.json'))['results'][0]; assert r['ok'], r"
+
+  windows:
+    # FreeCAD from conda-forge; OpenFOAM is OpenCFD's Windows build, installed silently as
+    # "Install OpenFOAM for Me" does; Microsoft MPI for parallel runs.
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash -el {0}
+    env:
+      OF_VERSION: v2512
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mpi4py/setup-mpi@v1
+        with:
+          mpi: msmpi
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: solidflow
+          create-args: >-
+            -c conda-forge freecad=1.1 python=3.12 numpy pillow
+          cache-environment: true
+      - name: Windows support without OpenFOAM (finding installs, commands, case folders)
+        run: python -m unittest tests/test_windows.py
+      - name: Install OpenCFD's Windows build of OpenFOAM
+        shell: pwsh
+        run: |
+          $exe = "$env:RUNNER_TEMP\OpenFOAM-$env:OF_VERSION-windows-mingw.exe"
+          Invoke-WebRequest "https://dl.openfoam.com/source/$env:OF_VERSION/OpenFOAM-$env:OF_VERSION-windows-mingw.exe" -OutFile $exe
+          Start-Process -FilePath $exe -ArgumentList "/S", "/D=C:\OpenFOAM\$env:OF_VERSION" -Wait
+          Get-ChildItem "C:\OpenFOAM\$env:OF_VERSION\msys64\home\ofuser\OpenFOAM"
+      - name: Put the workbench on FreeCAD's module path
+        run: |
+          mkdir -p "$RUNNER_TEMP/mods/SolidFlow"
+          cp -r "$GITHUB_WORKSPACE"/. "$RUNNER_TEMP/mods/SolidFlow/"
+          echo "FC=freecadcmd -M $RUNNER_TEMP/mods" >> "$GITHUB_ENV"
+          echo "SOLIDFLOW_FOAM=C:/OpenFOAM/$OF_VERSION" >> "$GITHUB_ENV"
+      - name: Accuracy check, serial and parallel (mpiexec)
+        run: $FC tests/selftest_run.py | tee log.txt && grep -q "SELFTEST PASS" log.txt
+      - name: A study saved in a folder with spaces, run from the command line
+        run: |
+          $FC tests/cli_example.py
+          mkdir -p "$RUNNER_TEMP/My Documents"
+          cp "$RUNNER_TEMP/tee.FCStd" "$RUNNER_TEMP/My Documents/Tee Junction.FCStd"
+          $FC tools/solidflow_run.py --pass "$RUNNER_TEMP/My Documents/Tee Junction.FCStd" json="$RUNNER_TEMP/out.json"
+          python -c "import json; r = json.load(open(r'$RUNNER_TEMP/out.json'))['results'][0]; print(r); assert r['ok'], r"
+
+  full:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: solidflow
+          create-args: >-
+            -c conda-forge freecad=1.1 openfoam=2412 python=3.12 numpy pillow ffmpeg
+          cache-environment: true
+      - run: sudo apt-get update && sudo apt-get install -y xvfb
+      - name: Put the workbench on FreeCAD's module path
+        run: |
+          mkdir -p "$RUNNER_TEMP/mods"
+          ln -s "$GITHUB_WORKSPACE" "$RUNNER_TEMP/mods/SolidFlow"
+          echo "FC=freecadcmd -M $RUNNER_TEMP/mods" >> "$GITHUB_ENV"
+          echo "GUI=xvfb-run -a -s '-screen 0 1400x950x24' freecad -M $RUNNER_TEMP/mods" >> "$GITHUB_ENV"
+          echo "GWTF_FOAM=$CONDA_PREFIX" >> "$GITHUB_ENV"
+      - name: Turbulence models on a turbulent pipe
+        run: |
+          for m in kOmegaSST realizableKE kEpsilon RNGkEpsilon SpalartAllmaras; do
+            MODEL=$m PROCS=2 $FC tests/validate_pipe_turbulent.py | tee -a turb.txt
+          done
+          grep TURBULENT turb.txt
+      - name: Porous media and rotating regions
+        run: $FC tests/validate_zones.py | tee log.txt && grep -q "ZONES PASS" log.txt
+      - name: Heat transfer
+        run: |
+          $FC tests/validate_heat_pipe.py
+          $FC tests/validate_cavity.py
+          $FC tests/validate_conjugate.py
+      - name: GUI scenarios
+        run: |
+          for t in panels openings ux physics scenario heat conduction external monitor trajectories animexport; do
+            mkdir -p "shots/$t"
+            GWTF_SHOTS="shots/$t" eval $GUI tests/gui_$t.py || true
+            grep -h "FAILS:" shots/$t/*.log
+          done
+          ! grep -h "FAILS: \[['\"]" shots/*/*.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots

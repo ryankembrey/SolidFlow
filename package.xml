@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
+  <name>Solid Flow</name>
+  <description>Flow simulation for designers: a SolidWorks-Flow-Simulation-style workflow on top of OpenFOAM. Lids, boundary conditions, goals, a one-slider mesh, a live run monitor and results in the 3D view.</description>
+  <version>0.13.3</version>
+  <date>2026-12-05</date>
+  <maintainer email="">Ryan</maintainer>
+  <license file="LICENSE">LGPL-2.1-or-later</license>
+  <url type="repository" branch="main">https://github.com/ryankembrey/GoWithTheFlow</url>
+  <icon>freecad/SolidFlow/resources/icons/Workbench.svg</icon>
+  <content>
+    <workbench>
+      <name>Solid Flow</name>
+      <classname>SolidFlowWorkbench</classname>
+      <subdirectory>./</subdirectory>
+      <icon>freecad/SolidFlow/resources/icons/Workbench.svg</icon>
+      <freecadmin>1.0.0</freecadmin>
+      <pythonmin>3.10</pythonmin>
+      <tag>CFD</tag>
+      <tag>OpenFOAM</tag>
+      <tag>flow simulation</tag>
+    </workbench>
+  </content>
+</package>
