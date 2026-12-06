@@ -1054,6 +1054,68 @@ def temperature_box(celsius, tooltip=""):
     return box
 
 
+class ValueSlider(QtWidgets.QWidget):
+    """A slider over a list of *values*, with the value written beside it.
+
+    ``moved`` follows the handle; ``settled`` comes once the value has stayed put for
+    *delay* ms, for work too slow to redo on every step (tracing, rebuilding)."""
+
+    moved = QtCore.Signal(object)
+    settled = QtCore.Signal(object)
+
+    def __init__(self, values, current, text=str, tooltip="", delay=450):
+        super().__init__()
+        values = sorted(set(values))
+        if current not in values:
+            values = sorted(values + [current])
+        self.values, self.text = values, text
+        self.slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.slider.setRange(0, len(values) - 1)
+        self.slider.setPageStep(max(1, len(values) // 8))
+        self.slider.setValue(values.index(current))
+        self.label = QtWidgets.QLabel(text(current))
+        self.label.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        self.label.setMinimumWidth(self.label.fontMetrics().horizontalAdvance(
+            max((text(v) for v in values), key=len)) + 4)
+        lay = QtWidgets.QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.slider, 1)
+        lay.addWidget(self.label)
+        self.timer = QtCore.QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(delay)
+        self.timer.timeout.connect(self._settle)
+        self.slider.valueChanged.connect(self._moved)
+        self.slider.sliderReleased.connect(self.timer.start)
+        self._last = current
+        if tooltip:
+            self.setToolTip(tooltip)
+            self.slider.setToolTip(tooltip)
+
+    def value(self):
+        return self.values[self.slider.value()]
+
+    def nudge(self):
+        """Emit ``settled`` after the delay even if the value has not changed."""
+        self._last = None
+        self.timer.start()
+
+    def _moved(self, _i):
+        v = self.value()
+        self.label.setText(self.text(v))
+        self.moved.emit(v)
+        self.timer.start()
+
+    def _settle(self):
+        if self.slider.isSliderDown():       # still held: wait for the hand to stop or let go
+            self.timer.start()
+            return
+        v = self.value()
+        if v != self._last:
+            self._last = v
+            self.settled.emit(v)
+
+
 def spin(value, minimum, maximum, tooltip="", step=1, special=None, suffix=""):
     """An integer spin box filling its cell."""
     b = QtWidgets.QSpinBox()

@@ -82,16 +82,106 @@ class ResultPanel(TaskPanel):
 
     def _show_status(self):
         text = self.obj.Status
-        self.status.set(text, "info" if text.startswith("Up to date") else "warning")
-        self.status.setVisible(bool(text))
+        try:
+            self.status.set(text, "info" if text.startswith("Up to date") else "warning")
+            self.status.setVisible(bool(text))
+        except RuntimeError:     # the panel has closed
+            pass
+
+    BUSY = "Updating…"
 
     def resample(self):
+        proxy = self.obj.Proxy
+        if hasattr(proxy, "job"):
+            _background(self, proxy)
+            return
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
-            self.obj.Proxy.refresh(self.obj)
+            proxy.refresh(self.obj)
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
         self._show_status()
 
+    def busy(self) -> bool:
+        """Whether this panel's plot is being sampled in the background."""
+        return self.obj.Name in _RUNNING
+
+    def _show_busy(self):
+        try:
+            self.status.set(self.BUSY, "info")
+            self.status.setVisible(True)
+        except RuntimeError:     # the panel has closed
+            pass
+
     def apply(self):
         self.live()
+
+
+# --------------------------------------------------------------------------------------
+# Sampling off the GUI thread
+# --------------------------------------------------------------------------------------
+
+_RUNNING: dict = {}      # plot name -> [thread, box, timer, panel, again]
+
+
+def _background(panel, proxy):
+    """Sample *panel*'s plot in a thread, keeping the window live, then draw it. A request
+    while one runs is kept and run once it ends, with the settings as they are then."""
+    import threading
+
+    from ...objects import results as R
+
+    obj = panel.obj
+    job = _RUNNING.get(obj.Name)
+    if job is not None:
+        job[3], job[4] = panel, True
+        return
+    ctx = R.prepare_refresh(proxy, obj)
+    if ctx is None:
+        panel._show_status()
+        return
+    study, inst = ctx
+    try:
+        work = proxy.job(obj, inst, study.CaseFolder)
+    except Exception as exc:  # noqa: BLE001 - shown on the object
+        R.finish_refresh(proxy, obj, study, error=exc)
+        panel._show_status()
+        return
+    box = {}
+
+    def run():
+        try:
+            box["result"] = work()
+        except Exception as exc:  # noqa: BLE001 - shown on the object
+            box["error"] = exc
+
+    thread = threading.Thread(target=run, name=f"SolidFlow {obj.Name}", daemon=True)
+    timer = QtCore.QTimer()
+    timer.setInterval(100)
+    _RUNNING[obj.Name] = job = [thread, box, timer, panel, False]
+
+    def poll():
+        if thread.is_alive():
+            return
+        timer.stop()
+        _RUNNING.pop(obj.Name, None)
+        try:
+            alive = obj.Document is not None and obj.Document.getObject(obj.Name) is obj
+        except Exception:  # noqa: BLE001 - deleted while sampling
+            alive = False
+        if not alive:
+            return
+        R.finish_refresh(proxy, obj, study, box.get("result"), box.get("error"))
+        target = job[3]
+        try:
+            target._show_status()
+            target._sync_range()
+        except (RuntimeError, AttributeError):    # the panel has closed
+            pass
+        if job[4]:
+            _background(target, proxy)
+
+    timer.timeout.connect(poll)
+    panel._show_busy()
+    thread.start()
+    timer.start()

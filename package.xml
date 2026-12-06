@@ -2,7 +2,7 @@
 <package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
   <name>Solid Flow</name>
   <description>Flow simulation for designers: a SolidWorks-Flow-Simulation-style workflow on top of OpenFOAM. Lids, boundary conditions, goals, a one-slider mesh, a live run monitor and results in the 3D view.</description>
-  <version>0.13.3</version>
+  <version>0.13.5</version>
   <date>2026-12-05</date>
   <maintainer email="">Ryan</maintainer>
   <license file="LICENSE">LGPL-2.1-or-later</license>

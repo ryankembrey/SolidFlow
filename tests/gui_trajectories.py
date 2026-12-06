@@ -153,6 +153,25 @@ def main():
     pump(0.5)
     check(getattr(vp, "_timer", None) is not None, "showing them starts it again")
 
+    # a new plot: the panel shows at once and the tracing runs behind it
+    from freecad.SolidFlow.objects.results import make_trajectories
+    from freecad.SolidFlow.objects.study import study_of as _study_of
+
+    t0 = time.time()
+    fresh = make_trajectories(_study_of(tr), list(tr.Seeds))
+    FreeCADGui.ActiveDocument.setEdit(fresh.Name)
+    shown = time.time() - t0
+    pump(0.3)
+    from freecad.SolidFlow.gui.panels import results as RP
+    check(shown < 1.0 and fresh.Name in RP._RUNNING, f"a new plot's panel opens at once ({shown:.2f} s), tracing behind it")
+    t0 = time.time()
+    while fresh.Name in RP._RUNNING and time.time() - t0 < 60:
+        pump(0.1)
+    check(fresh.DataFile and fresh.Status == "Up to date", f"and its trajectories arrive ({fresh.Status})")
+    FreeCADGui.Control.closeDialog()
+    pump(0.3)
+    fresh.Document.removeObject(fresh.Name)
+
     FreeCADGui.ActiveDocument.setEdit(tr.Name)
     pump(1)
     from freecad.SolidFlow.gui.panels import base, parts
@@ -164,6 +183,30 @@ def main():
     panel.style.setCurrentText("Pipes")
     pump(0.5)
     check(tr.Style == "Pipes", "the panel changes the style live")
+    from freecad.SolidFlow.objects.study import study_of
+
+    def stamp():
+        path = os.path.join(study_of(tr).CaseFolder, tr.DataFile)
+        return os.path.getmtime(path) if os.path.isfile(path) else 0
+
+    before = stamp()
+    target = 75 if tr.Count != 75 else 50
+    for v in (20, 40, target):                    # sliding: nothing is traced on the way
+        panel.count.slider.setValue(panel.count.values.index(v))
+        pump(0.1)
+    check(tr.Count != target, "the number is not applied while the slider moves")
+    pump(0.6)
+    check(panel.busy() and panel.status.text.text() == panel.BUSY,
+          "it traces in the background, saying so in the panel")
+    t0 = time.time()
+    while panel.busy() and time.time() - t0 < 60:
+        pump(0.1)
+    check(tr.Count == target and stamp() != before,
+          f"once it rests the trajectories are traced again ({tr.Count})")
+    i = panel.size.slider.value()
+    panel.size.slider.setValue(min(i + 3, panel.size.slider.maximum()))
+    pump(1.0)
+    check(float(tr.Size.Value) == panel.size.value() > 0, f"the size slider sets the size ({tr.Size})")
     panel.form.grab().save(os.path.join(SHOTS, "panel.png"))
     panel.accept()
     log("FAILS", len(FAILS))

@@ -61,22 +61,38 @@ class ResultPlot(Proxy):
 
 
 def refresh_result(proxy, obj) -> bool:
+    ctx = prepare_refresh(proxy, obj)
+    if ctx is None:
+        return False
+    study, inst = ctx
+    try:
+        result = proxy.sample(obj, inst, study.CaseFolder)
+    except Exception as exc:  # noqa: BLE001 - shown on the object
+        return finish_refresh(proxy, obj, study, error=exc)
+    return finish_refresh(proxy, obj, study, result)
+
+
+def prepare_refresh(proxy, obj):
+    """(study, OpenFOAM) to sample *obj* with, or None with the reason in its Status."""
     from .. import settings
 
     study = study_of(obj)
     if study is None or not study.CaseFolder or not os.path.isdir(study.CaseFolder) \
             or not proxy.ready(study.CaseFolder):
         obj.Status = "Run the study first."
-        return False
+        return None
     inst = settings.install()
     if inst is None:
         obj.Status = "OpenFOAM is not set up."
-        return False
-    try:
-        result = proxy.sample(obj, inst, study.CaseFolder)
-    except Exception as exc:  # noqa: BLE001 - shown on the object
-        obj.Status = str(exc).splitlines()[0]
-        FreeCAD.Console.PrintError(f"{obj.Label}: {exc}\n")
+        return None
+    return study, inst
+
+
+def finish_refresh(proxy, obj, study, result=None, error=None) -> bool:
+    """Keep a sampled *result* (or show the *error*) on *obj* and draw it."""
+    if error is not None:
+        obj.Status = str(error).splitlines()[0] if str(error) else type(error).__name__
+        FreeCAD.Console.PrintError(f"{obj.Label}: {error}\n")
         return False
     proxy.store(obj, study.CaseFolder, result)
     from ..results import sample as Smp
@@ -261,6 +277,11 @@ class Trajectories(ResultPlot):
                      "Draw the trajectories faintly under the moving markers", True)
 
     def sample(self, obj, inst, case_dir):
+        return self.job(obj, inst, case_dir)()
+
+    def job(self, obj, inst, case_dir):
+        """The tracing as a function of no arguments that reads nothing from the document,
+        so the task panel can run it off the GUI thread (it takes a while in swirling flow)."""
         from ..results import sample as Smp
 
         lp = Smp.lid_patches(case_dir)
@@ -268,14 +289,14 @@ class Trajectories(ResultPlot):
         study = study_of(obj)
         from .study import is_external
 
+        key, count = f"gwtf_{obj.Name}", int(obj.Count)
         if not seeds and is_external(study):
-            pts = rake(study, obj.Count)
-            return Smp.streamlines(inst, case_dir, f"gwtf_{obj.Name}", [], obj.Count,
-                                   seed_points=[tuple(c * 0.001 for c in p) for p in pts],
-                                   bounds_m=_region_m(obj))
+            pts = [tuple(c * 0.001 for c in p) for p in rake(study, count)]
+            bounds = _region_m(obj)
+            return lambda: Smp.streamlines(inst, case_dir, key, [], count, seed_points=pts, bounds_m=bounds)
         if not seeds:
             raise ValueError("Pick the lid (inlet) the trajectories start from.")
-        return Smp.streamlines(inst, case_dir, f"gwtf_{obj.Name}", seeds, obj.Count)
+        return lambda: Smp.streamlines(inst, case_dir, key, seeds, count)
 
 
 def rake(study, count: int) -> list:
